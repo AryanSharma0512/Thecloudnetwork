@@ -39,3 +39,19 @@ Members who plan to rely heavily on AI tools should follow this structured workf
 - If you already have a personal ChatGPT Plus subscription, you may use that instead.
 
 By following these steps, we can maintain a consistent, transparent, and high-quality development process across all contributions.
+
+## 6. Production deployment
+
+The Cloud Network website is served by the AboutSharma Hub. Its restricted
+pull-based deployment service checks the public repository's `main` branch
+every five minutes, prepares validated static releases, and rolls back on
+failed local HTTP checks. No repository code is executed on the server.
+
+The GitHub Actions workflow verifies that both
+`cloudnetworkpurdue.com` and `www.cloudnetworkpurdue.com` serve the pushed
+commit's Hub origin marker. It does not trigger a server deployment or use
+the previous EC2 dispatch secret. A commit superseded by a newer main
+revision is reported as superseded, not confirmed deployed. A failed
+verification requires checking the Hub deployment service and public routing.
+The infrastructure and rollback procedures live in the separate server-infra
+repository.

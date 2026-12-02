@@ -1,55 +1,66 @@
-name: Request Production Deployment
+name: Verify Hub Production Deployment
 
 on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: cloudnetwork-production-request
-  cancel-in-progress: true
-
 jobs:
-  dispatch:
-    name: Request centralized production deployment
+  verify:
+    name: Verify public Hub release
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-
-    timeout-minutes: 5
-
+    timeout-minutes: 10
+    concurrency:
+      group: cloudnetwork-hub-production-verification
+      cancel-in-progress: true
     steps:
-      - name: Request Cloud Network production deployment
+      - name: Wait for Hub pull deployment and verify both hostnames
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.SERVER_INFRA_DISPATCH_TOKEN }}
-          APP: cloudnetwork
-          SOURCE_REPO: ${{ github.repository }}
-          SOURCE_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -Eeuo pipefail
-
-          if [ -z "${GH_TOKEN:-}" ]; then
-              echo "ERROR: SERVER_INFRA_DISPATCH_TOKEN is not configured."
-              exit 1
-          fi
-
-          echo "============================================================"
-          echo "REQUEST CENTRALIZED PRODUCTION DEPLOYMENT"
-          echo "============================================================"
-          echo "Application: $APP"
-          echo "Repository:  $SOURCE_REPO"
-          echo "Commit:      $SOURCE_SHA"
-
-          gh workflow run deploy-app.yml \
-            --repo AryanSharma0512/server-infra \
-            --ref main \
-            -f app="$APP" \
-            -f source_repo="$SOURCE_REPO" \
-            -f source_sha="$SOURCE_SHA"
-
-          echo
-          echo "Deployment request accepted by server-infra."
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          expected="cloud-network-purdue:hub:$EXPECTED_SHA"
+          deadline=$((SECONDS + 480))
+          attempt=0
+          while (( SECONDS < deadline )); do
+            attempt=$((attempt + 1))
+            # A newer main commit can supersede a release before the poller sees it.
+            if remote=$(timeout 12s git ls-remote --exit-code \
+              https://github.com/AryanSharma0512/Thecloudnetwork.git refs/heads/main); then
+              latest=$(printf '%s\n' "$remote" | cut -f1)
+              if [[ "$latest" =~ ^[0-9a-f]{40}$ && "$latest" != "$EXPECTED_SHA" ]]; then
+                echo "::notice::This revision was superseded by $latest; deployment of this revision is not confirmed."
+                exit 0
+              fi
+            fi
+            matched=0
+            for host in cloudnetworkpurdue.com www.cloudnetworkpurdue.com; do
+              if marker=$(curl --noproxy '*' -fsS --connect-timeout 5 --max-time 12 \
+                  -H 'Cache-Control: no-cache' \
+                  "https://$host/__origin_health.txt?verify=$RUN_ID-$attempt-$EXPECTED_SHA"); then
+                if [[ "$marker" == "$expected" ]]; then
+                  echo "$host serves the expected Hub revision."
+                  matched=$((matched + 1))
+                else
+                  echo "$host has not yet served the expected revision."
+                fi
+              else
+                echo "$host origin verification request failed."
+              fi
+            done
+            if (( matched == 2 )); then
+              echo "PASS: both production hostnames serve $EXPECTED_SHA"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Hub deployment was not verified within the deadline. Check the Hub deployment service journal."
+          exit 1
