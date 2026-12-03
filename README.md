@@ -42,8 +42,9 @@ By following these steps, we can maintain a consistent, transparent, and high-qu
 
 ## 6. Production deployment
 
-The Cloud Network website is served by the AboutSharma Hub. Its restricted
-pull-based deployment service checks the public repository's `main` branch
+The Cloud Network website is served by the AboutSharma Hub. Its centralized, restricted
+pull-based deployment controller uses a read-only GitHub App installation
+token scoped to this repository and checks the `main` branch
 every five minutes, prepares validated static releases, and rolls back on
 failed local HTTP checks. No repository code is executed on the server.
 
